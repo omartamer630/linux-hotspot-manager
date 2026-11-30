@@ -1,6 +1,6 @@
 # Linux Wi-Fi Hotspot Manager
 
-A robust Wi-Fi Hotspot manager and desktop integration for Linux (Fedora, Ubuntu, Debian, Arch Linux) and **Noctalia Shell** (Wayland / Hyprland).
+A robust Wi-Fi Hotspot manager and desktop integration for Linux (Fedora, Ubuntu, Debian, Arch Linux, openSUSE) and **Noctalia Shell** (Wayland / Hyprland).
 
 It supports **Single-Card Wi-Fi Repeating** (sharing an active Wi-Fi connection through a virtual Access Point on the same wireless adapter), **Ethernet Uplink Sharing**, **Cloudflare WARP and VPN Coexistence**, auto-detection of network interfaces, and comprehensive GUI controls integrated directly into **Noctalia Bar**, the **Control Center**, and a dedicated **Popup Panel** (or usable standalone from CLI on any desktop environment).
 
@@ -77,6 +77,11 @@ sudo pacman -S --needed iw hostapd dnsmasq networkmanager
 yay -S --needed linux-wifi-hotspot
 ```
 
+### openSUSE
+```bash
+sudo zypper install -y hostapd dnsmasq iw NetworkManager
+```
+
 ---
 
 ## Installation
@@ -91,11 +96,10 @@ chmod +x install.sh
 ```
 
 The installer performs the following operations:
-1. Verifies and installs missing system dependencies.
-2. Configures `firewalld` inter-zone forwarding policies (`hotspot-forward`) and trusted interfaces.
-3. Configures packet routing and firewall policies for Cloudflare WARP compatibility.
-4. Installs the `manage-hotspot.sh` management script to `~/.local/bin/`.
-5. Materializes the plugin files into Noctalia's runtime state and reloads the shell configuration.
+1. Verifies and installs missing system dependencies (`iw`, `nmcli`, `dnsmasq`, `hostapd`, `create_ap`).
+2. Configures `firewalld` inter-zone forwarding policies (`hotspot-forward`) and trusted interfaces/subnets (`ap0`, Wi-Fi interface, `192.168.12.0/24`, `10.42.0.0/24`) when `firewalld` is active.
+3. Installs `manage-hotspot.sh` to `~/.local/bin/manage-hotspot.sh` (symlink) and `~/manage-hotspot.sh` (copy).
+4. Materializes the plugin files into `~/.local/state/noctalia/plugins/materialized/community/hotspot/` (when Noctalia is detected) and reloads the shell configuration.
 
 ---
 
@@ -138,6 +142,9 @@ manage-hotspot.sh toggle-wifi
 
 # View current hotspot status, interface, and connected clients
 manage-hotspot.sh status
+
+# Check whether hotspot is active (exit code 0 if active, 1 otherwise)
+manage-hotspot.sh is-active
 ```
 
 ### 3. Noctalia IPC Interface
@@ -159,24 +166,24 @@ noctalia msg settings-open-plugin cleboost/hotspot
 
 ## Configuration Reference
 
-Persistent configuration values are stored in Noctalia's `settings.toml`:
+Persistent configuration values are stored in Noctalia's `~/.local/state/noctalia/settings.toml` (or `~/.config/hotspot/config` when used standalone without Noctalia):
 
 ```toml
 [plugin_settings."cleboost/hotspot"]
-autostart = false
-interface = "wlp4s0"
-ssid = "FedoraHotspot"
-password = "FedoraHotspot123"
+autostart = true
+interface = ""
+ssid = "Noctalia Hotspot"
+password = ""
 refresh_interval = 5
 ```
 
 | Parameter | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `autostart` | boolean | `false` | Automatically initialize the hotspot on shell startup. |
-| `interface` | string | `"wlp4s0"` | Wireless interface name used for repeating and broadcasting. |
-| `ssid` | string | `"FedoraHotspot"` | Broadcast network name. |
-| `password` | string | `"FedoraHotspot123"` | WPA2 pre-shared key (minimum 8 characters). |
-| `refresh_interval` | integer | `5` | Client polling frequency in seconds. |
+| `autostart` | boolean | `true` | Automatically initialize the hotspot on shell startup. |
+| `interface` | string | `""` | Wireless interface name (auto-detected via `nmcli`/`iw`/`sysfs` when empty). |
+| `ssid` | string | `"Noctalia Hotspot"` | Broadcast network name. |
+| `password` | string | `""` | WPA2 pre-shared key (minimum 8 characters when set). |
+| `refresh_interval` | integer | `5` | Client polling frequency in seconds (`min = 2`, `max = 60`). |
 
 ---
 
