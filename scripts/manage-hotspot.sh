@@ -8,7 +8,6 @@
 set -eo pipefail
 
 WIFI_IFACE="wlp4s0"
-ETH_IFACE="enp3s0"
 VIRT_IFACE="ap0"
 CON_NAME="DynamicHotspot"
 SETTINGS_FILE="/home/omartamer/.local/state/noctalia/settings.toml"
@@ -36,17 +35,34 @@ get_config_value() {
     echo "$default_val"
 }
 
-is_eth_active() {
-    if [ -d "/sys/class/net/$ETH_IFACE" ]; then
-        local carrier
-        carrier=$(cat "/sys/class/net/$ETH_IFACE/carrier" 2>/dev/null || echo "0")
-        if [ "$carrier" = "1" ]; then
-            if ip -4 addr show dev "$ETH_IFACE" 2>/dev/null | grep -q "inet "; then
+get_active_eth_iface() {
+    # 1. Check default route device
+    local def_dev
+    def_dev=$(ip -4 route show default 2>/dev/null | awk '{print $5}' | head -n1)
+    if [ -n "$def_dev" ] && [ "$def_dev" != "$WIFI_IFACE" ] && [ "$def_dev" != "$VIRT_IFACE" ] && [ "$def_dev" != "CloudflareWARP" ] && [ "$def_dev" != "docker0" ] && [[ ! "$def_dev" =~ ^br- ]] && [[ ! "$def_dev" =~ ^veth ]]; then
+        echo "$def_dev"
+        return 0
+    fi
+
+    # 2. Check all sysfs network interfaces with carrier 1 and inet
+    for dev_path in /sys/class/net/*; do
+        local dev
+        dev=$(basename "$dev_path")
+        if [ "$dev" = "lo" ] || [ "$dev" = "$WIFI_IFACE" ] || [ "$dev" = "$VIRT_IFACE" ] || [ "$dev" = "CloudflareWARP" ] || [ "$dev" = "docker0" ] || [[ "$dev" =~ ^br- ]] || [[ "$dev" =~ ^veth ]]; then
+            continue
+        fi
+        if [ -f "$dev_path/carrier" ] && [ "$(cat "$dev_path/carrier" 2>/dev/null)" = "1" ]; then
+            if ip -4 addr show dev "$dev" 2>/dev/null | grep -q "inet "; then
+                echo "$dev"
                 return 0
             fi
         fi
-    fi
+    done
     return 1
+}
+
+is_eth_active() {
+    get_active_eth_iface >/dev/null 2>&1
 }
 
 detect_uplink() {
@@ -68,6 +84,9 @@ is_hotspot_active() {
         return 0
     fi
     if iw dev "$WIFI_IFACE" info 2>/dev/null | grep -q "type AP"; then
+        return 0
+    fi
+    if nmcli -t -f NAME,TYPE,STATE connection show --active 2>/dev/null | grep -q "^Hotspot:802-11-wireless:activated"; then
         return 0
     fi
     if pgrep -f "create_ap.*${WIFI_IFACE}" >/dev/null 2>&1; then
@@ -97,6 +116,15 @@ start_hotspot() {
         return 0
     fi
 
+    # Ensure Wi-Fi radio is turned on
+    local wifi_radio
+    wifi_radio=$(nmcli -t -f WIFI g 2>/dev/null || echo "unknown")
+    if [ "$wifi_radio" = "disabled" ]; then
+        echo "[*] Wi-Fi radio is disabled. Turning on Wi-Fi radio..."
+        nmcli radio wifi on
+        sleep 1
+    fi
+
     local uplink
     uplink=$(detect_uplink)
 
@@ -112,33 +140,46 @@ start_hotspot() {
         echo "[*] Launching Wi-Fi Repeater via create_ap..."
         pkexec /usr/bin/create_ap --daemon --dhcp-dns 1.1.1.1,8.8.8.8 "$WIFI_IFACE" "$WIFI_IFACE" "$ssid" "$pass"
     elif [ "$uplink" = "ethernet" ]; then
-        # Ethernet sharing mode: share ethernet over wlp4s0
-        echo "[*] Launching Ethernet sharing via create_ap..."
-        pkexec /usr/bin/create_ap --daemon --dhcp-dns 1.1.1.1,8.8.8.8 "$WIFI_IFACE" "$ETH_IFACE" "$ssid" "$pass"
+        # Ethernet sharing mode: use native NetworkManager hotspot on wlp4s0
+        local eth_dev
+        eth_dev=$(get_active_eth_iface || echo "enp3s0")
+        echo "[*] Launching native Wi-Fi Hotspot on $WIFI_IFACE sharing Ethernet ($eth_dev)..."
+        nmcli connection down "Hotspot" >/dev/null 2>&1 || true
+        nmcli connection delete "Hotspot" >/dev/null 2>&1 || true
+        nmcli dev wifi hotspot ifname "$WIFI_IFACE" con-name "Hotspot" ssid "$ssid" password "$pass"
     else
-        # Standalone mode: no upstream internet
-        echo "[*] Launching standalone Access Point..."
-        pkexec /usr/bin/create_ap --daemon --dhcp-dns 1.1.1.1,8.8.8.8 -n "$WIFI_IFACE" "$ssid" "$pass"
+        # Standalone mode: native NetworkManager hotspot without uplink
+        echo "[*] Launching standalone Wi-Fi Hotspot on $WIFI_IFACE..."
+        nmcli connection down "Hotspot" >/dev/null 2>&1 || true
+        nmcli connection delete "Hotspot" >/dev/null 2>&1 || true
+        nmcli dev wifi hotspot ifname "$WIFI_IFACE" con-name "Hotspot" ssid "$ssid" password "$pass"
     fi
 
-    # Give daemon a moment to initialize
-    sleep 1
+    # Wait up to 3 seconds for activation
+    for i in {1..6}; do
+        if is_hotspot_active; then
+            echo "[✓] Hotspot successfully started on $ssid!"
+            return 0
+        fi
+        sleep 0.5
+    done
 
-    if is_hotspot_active; then
-        echo "[✓] Hotspot successfully started on $ssid!"
-        return 0
-    else
-        echo "[!] Hotspot failed to start." >&2
-        return 1
-    fi
+    echo "[!] Hotspot failed to start." >&2
+    return 1
 }
 
 stop_hotspot() {
     echo "[*] Stopping any active hotspots..."
     pkexec /usr/bin/create_ap --stop "$WIFI_IFACE" >/dev/null 2>&1 || true
+    nmcli connection down "Hotspot" >/dev/null 2>&1 || true
+    nmcli connection delete "Hotspot" >/dev/null 2>&1 || true
     nmcli connection down "$CON_NAME" >/dev/null 2>&1 || true
     nmcli connection delete "$CON_NAME" >/dev/null 2>&1 || true
-    nmcli connection down "Hotspot" >/dev/null 2>&1 || true
+
+    # Clean up virtual interface ap0 if lingering
+    if iw dev "$VIRT_IFACE" info >/dev/null 2>&1; then
+        pkexec iw dev "$VIRT_IFACE" del >/dev/null 2>&1 || true
+    fi
 
     sleep 1
     echo "[✓] Hotspot stopped."
@@ -155,6 +196,10 @@ set_credentials() {
     if [ ${#new_pass} -lt 8 ]; then
         echo "[!] Error: Password must be at least 8 characters long." >&2
         return 1
+    fi
+
+    if nmcli connection show "Hotspot" >/dev/null 2>&1; then
+        nmcli connection modify "Hotspot" 802-11-wireless.ssid "$new_ssid" 802-11-wireless-security.psk "$new_pass" 2>/dev/null || true
     fi
 
     if [ -f "$SETTINGS_FILE" ]; then
@@ -219,14 +264,29 @@ show_status() {
     elif iw dev "$WIFI_IFACE" info 2>/dev/null | grep -q "type AP"; then
         active="true"
         iface="$WIFI_IFACE"
-        gateway="10.42.0.1"
+        gateway=$(ip -4 addr show dev "$WIFI_IFACE" 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1 | head -n1)
+        [ -z "$gateway" ] && gateway="10.42.0.1"
+    elif nmcli -t -f NAME,TYPE,STATE connection show --active 2>/dev/null | grep -q "^Hotspot:802-11-wireless:activated"; then
+        active="true"
+        iface="$WIFI_IFACE"
+        gateway=$(ip -4 addr show dev "$WIFI_IFACE" 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1 | head -n1)
+        [ -z "$gateway" ] && gateway="10.42.0.1"
     elif pgrep -f "create_ap.*${WIFI_IFACE}" >/dev/null 2>&1; then
         active="true"
         iface="$VIRT_IFACE"
         gateway="192.168.12.1"
     fi
 
-    ssid=$(get_config_value "ssid" "FedoraHotspot")
+    if [ "$active" = "true" ]; then
+        ssid=$(iw dev "$iface" info 2>/dev/null | awk '/ssid/{print $2}' || true)
+        if [ -z "$ssid" ]; then
+            ssid=$(nmcli -t -f 802-11-wireless.ssid connection show "Hotspot" 2>/dev/null || true)
+        fi
+    fi
+    if [ -z "$ssid" ]; then
+        ssid=$(get_config_value "ssid" "FedoraHotspot")
+    fi
+
     local uplink
     uplink=$(detect_uplink)
     local wifi_state
