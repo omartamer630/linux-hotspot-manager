@@ -44,8 +44,8 @@ The **Noctalia Wi-Fi Hotspot** system provides seamless Wi-Fi sharing on Linux s
 * **Solution**: A permanent firewalld policy named `hotspot-forward` with `ingress-zones: trusted`, `egress-zones: ANY`, `target: ACCEPT`, and `masquerade: yes` is installed.
 
 ### C. Cloudflare WARP / VPN Compatibility
-* **Challenge**: When Cloudflare WARP is running, it uses policy routing (`ip rule 32765: not from all fwmark 0x100cf lookup 65743`) to route all outbound packets into the `CloudflareWARP` tun interface. Forwarded client packets do not originate from a local socket and lack the fwmark, so they get dumped into the tunnel and silently dropped.
-* **Solution**: Firewalld direct mangle rules mark all incoming packets from `ap0` and the hotspot subnet (`192.168.12.0/24`) with `0x100cf`. The kernel routing table skips the WARP tunnel rule and evaluates table `main`, routing client packets directly through the physical uplink.
+* **Challenge**: When Cloudflare WARP is running, it manages default internet routes via the `CloudflareWARP` tun interface (table 65743). On networks where raw physical Ethernet internet access is restricted or filtered, direct traffic times out unless routed through WARP.
+* **Solution**: `manage-hotspot.sh` automatically detects if `CloudflareWARP` is active and shares it directly as the internet uplink interface. Client packets from the hotspot are forwarded and masqueraded through `CloudflareWARP`, ensuring full internet access without needing bypass marks. Both `ap0`, `wlp4s0`, and the hotspot subnets are registered in firewalld's `trusted` zone.
 
 ### D. DNS Resolution for Android / iOS Clients
 * **Challenge**: Local stub resolvers (such as `systemd-resolved` on `127.0.0.53`) do not accept queries from external LAN clients. When phones cannot resolve captive-portal check domains (e.g. `connectivitycheck.gstatic.com`), they flag the Wi-Fi as "No Internet Access".
