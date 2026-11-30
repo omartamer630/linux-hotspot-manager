@@ -1,4 +1,4 @@
-# Noctalia Wi-Fi Hotspot Manager
+# Linux Wi-Fi Hotspot Manager
 
 A robust Wi-Fi Hotspot manager and desktop integration for Linux (Fedora, Ubuntu, Debian, Arch Linux) and **Noctalia Shell** (Wayland / Hyprland).
 
@@ -24,7 +24,7 @@ It supports **Single-Card Wi-Fi Repeating** (sharing an active Wi-Fi connection 
 ## Repository Structure
 
 ```
-noctalia-hotspot/
+linux-hotspot-manager/
 ├── install.sh              # Installation and configuration script
 ├── README.md               # Main project documentation
 ├── scripts/
@@ -84,8 +84,8 @@ yay -S --needed linux-wifi-hotspot
 Clone the repository and run the automated installation script:
 
 ```bash
-git clone git@github.com:omartamer630/noctalia-hotspot.git
-cd noctalia-hotspot
+git clone git@github.com:omartamer630/linux-hotspot-manager.git
+cd linux-hotspot-manager
 chmod +x install.sh
 ./install.sh
 ```
