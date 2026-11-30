@@ -38,7 +38,9 @@ if systemctl is-active --quiet firewalld; then
     firewall-cmd --permanent --policy=hotspot-forward --set-target=ACCEPT 2>/dev/null || true
     firewall-cmd --permanent --policy=hotspot-forward --add-masquerade 2>/dev/null || true
 
-    # Add hotspot subnets to trusted zone for automatic forwarding & masquerade
+    # Add hotspot interfaces and subnets to trusted zone for automatic forwarding & masquerade
+    firewall-cmd --permanent --zone=trusted --add-interface=ap0 2>/dev/null || true
+    firewall-cmd --permanent --zone=trusted --add-interface=wlp4s0 2>/dev/null || true
     firewall-cmd --permanent --zone=trusted --add-source=192.168.12.0/24 2>/dev/null || true
     firewall-cmd --permanent --zone=trusted --add-source=10.42.0.0/24 2>/dev/null || true
 
