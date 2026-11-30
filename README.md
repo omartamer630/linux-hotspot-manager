@@ -1,8 +1,8 @@
 # Noctalia Wi-Fi Hotspot Manager
 
-A robust Wi-Fi Hotspot integration for **Noctalia Shell** on Linux (Wayland / Hyprland / Fedora).
+A robust Wi-Fi Hotspot manager and desktop integration for Linux (Fedora, Ubuntu, Debian, Arch Linux) and **Noctalia Shell** (Wayland / Hyprland).
 
-It supports **Single-Card Wi-Fi Repeating** (sharing an active Wi-Fi connection through a virtual Access Point on the same wireless adapter), **Ethernet Uplink Sharing**, **Cloudflare WARP and VPN Coexistence**, and comprehensive GUI controls integrated directly into **Noctalia Bar**, the **Control Center**, and a dedicated **Popup Panel**.
+It supports **Single-Card Wi-Fi Repeating** (sharing an active Wi-Fi connection through a virtual Access Point on the same wireless adapter), **Ethernet Uplink Sharing**, **Cloudflare WARP and VPN Coexistence**, auto-detection of network interfaces, and comprehensive GUI controls integrated directly into **Noctalia Bar**, the **Control Center**, and a dedicated **Popup Panel** (or usable standalone from CLI on any desktop environment).
 
 ---
 
@@ -47,19 +47,34 @@ noctalia-hotspot/
 
 ## Prerequisites
 
-Before installation, verify that the following system packages and utilities are available:
+Before installation, verify that the following system packages and utilities are available on your system:
 
 - `linux-wifi-hotspot` (`create_ap`)
 - `hostapd`
 - `dnsmasq`
 - `iw`
 - `NetworkManager` (`nmcli`)
-- `firewalld` (optional, for automated inter-zone forwarding configuration)
+- `firewalld` (optional; automated forwarding rules are configured if active)
 
-On Fedora systems, `create_ap` is available via COPR:
+The automated `install.sh` script detects your package manager and configures dependencies automatically. Manual installation commands for major distributions:
+
+### Fedora / RHEL
 ```bash
 sudo dnf copr enable -y zinix01/linux-wifi-hotspot
 sudo dnf install -y linux-wifi-hotspot hostapd dnsmasq iw NetworkManager
+```
+
+### Ubuntu / Debian
+```bash
+sudo add-apt-repository -y ppa:lakinduakash/lwh
+sudo apt update
+sudo apt install -y linux-wifi-hotspot hostapd dnsmasq iw network-manager
+```
+
+### Arch Linux
+```bash
+sudo pacman -S --needed iw hostapd dnsmasq networkmanager
+yay -S --needed linux-wifi-hotspot
 ```
 
 ---

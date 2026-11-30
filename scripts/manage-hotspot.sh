@@ -1,20 +1,38 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Robust Hotspot & Wi-Fi Manager for Noctalia / Hyprland
+# Robust Hotspot & Wi-Fi Manager for Linux / Hyprland / Noctalia Shell
 # Supports Wi-Fi Repeating (single Wi-Fi adapter), Ethernet Sharing,
 # Credential Management, and Wi-Fi Radio control.
+# Compatible with Fedora, Debian, Ubuntu, Arch Linux, and generic Linux distros.
 # ==============================================================================
 
 set -eo pipefail
 
-WIFI_IFACE="wlp4s0"
+STANDALONE_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/hotspot/config"
+SETTINGS_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/noctalia/settings.toml"
 VIRT_IFACE="ap0"
 CON_NAME="DynamicHotspot"
-SETTINGS_FILE="/home/omartamer/.local/state/noctalia/settings.toml"
+
+run_privileged() {
+    if [ "$EUID" -eq 0 ]; then
+        "$@"
+    elif command -v pkexec &>/dev/null; then
+        pkexec "$@"
+    elif command -v sudo &>/dev/null; then
+        sudo "$@"
+    else
+        echo "[!] Error: Root privileges required but neither pkexec nor sudo was found." >&2
+        return 1
+    fi
+}
+
+CREATE_AP_BIN="$(command -v create_ap || echo "/usr/bin/create_ap")"
+IW_BIN="$(command -v iw || echo "/usr/bin/iw")"
 
 get_config_value() {
     local key="$1"
     local default_val="$2"
+
     if [ -f "$SETTINGS_FILE" ]; then
         local val
         val=$(awk -v k="$key" '
@@ -32,8 +50,62 @@ get_config_value() {
             return
         fi
     fi
+
+    if [ -f "$STANDALONE_CONFIG" ]; then
+        local val
+        val=$(grep -i "^${key}=" "$STANDALONE_CONFIG" 2>/dev/null | cut -d= -f2- | tr -d '"\047' || true)
+        if [ -n "$val" ]; then
+            echo "$val"
+            return
+        fi
+    fi
+
     echo "$default_val"
 }
+
+detect_wifi_iface() {
+    # 1. Environment variable override
+    if [ -n "$WIFI_IFACE" ]; then
+        echo "$WIFI_IFACE"
+        return 0
+    fi
+
+    # 2. Configured in settings or standalone config
+    local cfg_iface
+    cfg_iface=$(get_config_value "interface" "")
+    if [ -n "$cfg_iface" ] && [ -d "/sys/class/net/$cfg_iface" ]; then
+        echo "$cfg_iface"
+        return 0
+    fi
+
+    # 3. Detect via nmcli
+    local nm_iface
+    nm_iface=$(nmcli -t -f DEVICE,TYPE dev 2>/dev/null | awk -F: '$2=="wifi"{print $1; exit}')
+    if [ -n "$nm_iface" ]; then
+        echo "$nm_iface"
+        return 0
+    fi
+
+    # 4. Detect via iw dev
+    local iw_iface
+    iw_iface=$(iw dev 2>/dev/null | awk '$1=="Interface"{print $2; exit}')
+    if [ -n "$iw_iface" ]; then
+        echo "$iw_iface"
+        return 0
+    fi
+
+    # 5. Detect via sysfs
+    for dev_path in /sys/class/net/*; do
+        if [ -d "$dev_path/wireless" ] || [ -d "$dev_path/phy80211" ]; then
+            basename "$dev_path"
+            return 0
+        fi
+    done
+
+    echo "wlan0"
+}
+
+WIFI_IFACE="$(detect_wifi_iface)"
 
 get_active_eth_iface() {
     # 1. Check default route device
@@ -66,7 +138,7 @@ is_eth_active() {
 }
 
 get_internet_iface() {
-    # 1. If CloudflareWARP is connected, prioritize it because direct internet on ethernet/ISP may be blocked/filtered
+    # 1. Prioritize CloudflareWARP if connected
     if [ -d "/sys/class/net/CloudflareWARP" ] && ip -4 addr show dev "CloudflareWARP" 2>/dev/null | grep -q "inet "; then
         echo "CloudflareWARP"
         return 0
@@ -134,10 +206,10 @@ start_hotspot() {
     local pass="$2"
 
     if [ -z "$ssid" ]; then
-        ssid=$(get_config_value "ssid" "FedoraHotspot")
+        ssid=$(get_config_value "ssid" "LinuxHotspot")
     fi
     if [ -z "$pass" ]; then
-        pass=$(get_config_value "password" "FedoraHotspot123")
+        pass=$(get_config_value "password" "HotspotPassword123")
     fi
 
     if [ ${#pass} -lt 8 ]; then
@@ -164,25 +236,25 @@ start_hotspot() {
     local inet_iface
     inet_iface=$(get_internet_iface)
 
-    echo "[*] Starting hotspot '$ssid' with uplink: $uplink (sharing: $inet_iface)..."
+    echo "[*] Starting hotspot '$ssid' on $WIFI_IFACE with uplink: $uplink (sharing: $inet_iface)..."
 
     # Ensure IP forwarding is enabled
     if [ "$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null)" != "1" ]; then
-        echo 1 | sudo tee /proc/sys/net/ipv4/ip_forward >/dev/null 2>&1 || true
+        run_privileged sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true
     fi
 
     if [ "$uplink" = "wifi" ]; then
-        # Wi-Fi Repeater Mode: single card creates ap0 while wlp4s0 stays connected to upstream Wi-Fi
+        # Wi-Fi Repeater Mode: single card creates ap0 while primary iface stays connected to upstream Wi-Fi
         echo "[*] Launching Wi-Fi Repeater via create_ap..."
-        pkexec /usr/bin/create_ap --daemon --dhcp-dns 1.1.1.1,8.8.8.8 "$WIFI_IFACE" "$inet_iface" "$ssid" "$pass"
+        run_privileged "$CREATE_AP_BIN" --daemon --dhcp-dns 1.1.1.1,8.8.8.8 "$WIFI_IFACE" "$inet_iface" "$ssid" "$pass"
     elif [ "$uplink" = "ethernet" ]; then
-        # Ethernet sharing mode: use create_ap with --no-virt so wlp4s0 operates directly as AP without conflicting virtual iface
+        # Ethernet sharing mode: use create_ap with --no-virt so primary iface operates directly as AP
         echo "[*] Launching Ethernet sharing via create_ap (--no-virt)..."
-        pkexec /usr/bin/create_ap --daemon --no-virt --dhcp-dns 1.1.1.1,8.8.8.8 "$WIFI_IFACE" "$inet_iface" "$ssid" "$pass"
+        run_privileged "$CREATE_AP_BIN" --daemon --no-virt --dhcp-dns 1.1.1.1,8.8.8.8 "$WIFI_IFACE" "$inet_iface" "$ssid" "$pass"
     else
         # Standalone mode: no upstream internet
         echo "[*] Launching standalone Access Point..."
-        pkexec /usr/bin/create_ap --daemon --no-virt --dhcp-dns 1.1.1.1,8.8.8.8 -n "$WIFI_IFACE" "$ssid" "$pass"
+        run_privileged "$CREATE_AP_BIN" --daemon --no-virt --dhcp-dns 1.1.1.1,8.8.8.8 -n "$WIFI_IFACE" "$ssid" "$pass"
     fi
 
     # Wait up to 3 seconds for activation
@@ -199,11 +271,11 @@ start_hotspot() {
 }
 
 stop_hotspot() {
-    echo "[*] Stopping any active hotspots..."
-    pkexec /usr/bin/create_ap --stop "$WIFI_IFACE" >/dev/null 2>&1 || true
+    echo "[*] Stopping active hotspots on $WIFI_IFACE..."
+    run_privileged "$CREATE_AP_BIN" --stop "$WIFI_IFACE" >/dev/null 2>&1 || true
     if iw dev "$VIRT_IFACE" info >/dev/null 2>&1; then
-        pkexec /usr/bin/create_ap --stop "$VIRT_IFACE" >/dev/null 2>&1 || true
-        pkexec iw dev "$VIRT_IFACE" del >/dev/null 2>&1 || true
+        run_privileged "$CREATE_AP_BIN" --stop "$VIRT_IFACE" >/dev/null 2>&1 || true
+        run_privileged "$IW_BIN" dev "$VIRT_IFACE" del >/dev/null 2>&1 || true
     fi
     nmcli connection down "Hotspot" >/dev/null 2>&1 || true
     nmcli connection delete "Hotspot" >/dev/null 2>&1 || true
@@ -253,16 +325,21 @@ if match:
         section += f'\npassword = "$new_pass"'
     content = content[:match.start()] + section + content[match.end():]
 else:
-    content += f'\n[plugin_settings."cleboost/hotspot"]\nssid = "$new_ssid"\npassword = "$new_pass"\ninterface = "wlp4s0"\nautostart = false\nrefresh_interval = 5\n'
+    content += f'\n[plugin_settings."cleboost/hotspot"]\nssid = "$new_ssid"\npassword = "$new_pass"\ninterface = "$WIFI_IFACE"\nautostart = false\nrefresh_interval = 5\n'
 
 with open(path, "w", encoding="utf-8") as f:
     f.write(content)
 EOF
         noctalia msg config-reload >/dev/null 2>&1 || true
-        echo "[✓] Updated credentials to SSID: '$new_ssid'"
+        echo "[✓] Updated credentials in Noctalia settings to SSID: '$new_ssid'"
     else
-        echo "[!] Settings file not found: $SETTINGS_FILE" >&2
-        return 1
+        mkdir -p "$(dirname "$STANDALONE_CONFIG")"
+        cat << EOF > "$STANDALONE_CONFIG"
+ssid="$new_ssid"
+password="$new_pass"
+interface="$WIFI_IFACE"
+EOF
+        echo "[✓] Updated credentials in $STANDALONE_CONFIG to SSID: '$new_ssid'"
     fi
 }
 
@@ -313,7 +390,7 @@ show_status() {
         fi
     fi
     if [ -z "$ssid" ]; then
-        ssid=$(get_config_value "ssid" "FedoraHotspot")
+        ssid=$(get_config_value "ssid" "LinuxHotspot")
     fi
 
     local uplink

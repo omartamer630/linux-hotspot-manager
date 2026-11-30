@@ -75,6 +75,18 @@ local function runCommand(command, callback, timeoutMs)
   return started
 end
 
+local function getHotspotScript()
+  local localBin = noctalia.expandPath("~/.local/bin/manage-hotspot.sh")
+  if noctalia.fileExists(localBin) then
+    return localBin
+  end
+  local homeScript = noctalia.expandPath("~/manage-hotspot.sh")
+  if noctalia.fileExists(homeScript) then
+    return homeScript
+  end
+  return "manage-hotspot.sh"
+end
+
 local function validateSettings()
   local ssid = noctalia.string.trim(noctalia.getConfig("ssid") or "FedoraHotspot")
   if ssid == "" then
@@ -177,7 +189,7 @@ end
 local function parseStatusOutput(stdout)
   local res = {
     active = false,
-    iface = "wlp4s0",
+    iface = "wlan0",
     ssid = "FedoraHotspot",
     gateway = "",
     uplink = "wifi",
@@ -203,7 +215,7 @@ local function parseStatusOutput(stdout)
 end
 
 local function findActiveHotspot(callback)
-  runCommand("/home/omartamer/manage-hotspot.sh status", function(result)
+  runCommand(getHotspotScript() .. " status", function(result)
     if result.exitCode ~= 0 then
       callback(nil, "Status check failed")
       return
@@ -263,7 +275,7 @@ refresh = function(callback)
     if info == nil then
       status.active = false
       status.ssid = parsedState and parsedState.ssid or noctalia.getConfig("ssid") or "FedoraHotspot"
-      status.interface = parsedState and parsedState.iface or "wlp4s0"
+      status.interface = parsedState and parsedState.iface or (noctalia.getConfig("interface") or "wlan0")
       status.gateway = ""
       status.uplink = parsedState and parsedState.uplink or "wifi"
       status.wifiState = parsedState and parsedState.wifiState or "enabled"
@@ -333,14 +345,14 @@ local function startHotspot()
     return
   end
 
-  local command = "/home/omartamer/manage-hotspot.sh start " .. shellQuote(ssidOrError) .. " " .. shellQuote(password)
+  local command = getHotspotScript() .. " start " .. shellQuote(ssidOrError) .. " " .. shellQuote(password)
   runCommand(command, function(result)
     finishToggle(true, result)
   end, 25000)
 end
 
 local function stopHotspot()
-  local command = "/home/omartamer/manage-hotspot.sh stop"
+  local command = getHotspotScript() .. " stop"
   runCommand(command, function(result)
     finishToggle(false, result)
   end, 15000)
@@ -383,7 +395,7 @@ local function handleCommand(commandObj)
     local newSsid = commandObj.ssid
     local newPass = commandObj.password
     if newSsid and newPass then
-      runCommand("/home/omartamer/manage-hotspot.sh set-credentials " .. shellQuote(newSsid) .. " " .. shellQuote(newPass), function(res)
+      runCommand(getHotspotScript() .. " set-credentials " .. shellQuote(newSsid) .. " " .. shellQuote(newPass), function(res)
         if res.exitCode == 0 then
           showNotification(noctalia.tr("title"), "Credentials updated for " .. newSsid, "check", "normal")
           refresh()
@@ -393,7 +405,7 @@ local function handleCommand(commandObj)
       end)
     end
   elseif action == "toggle_wifi" then
-    runCommand("/home/omartamer/manage-hotspot.sh toggle-wifi", function(res)
+    runCommand(getHotspotScript() .. " toggle-wifi", function(res)
       refresh()
     end)
   end
