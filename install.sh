@@ -38,13 +38,12 @@ if systemctl is-active --quiet firewalld; then
     firewall-cmd --permanent --policy=hotspot-forward --set-target=ACCEPT 2>/dev/null || true
     firewall-cmd --permanent --policy=hotspot-forward --add-masquerade 2>/dev/null || true
 
-    # Cloudflare WARP / VPN bypass: mark client packets with 0x100cf
-    firewall-cmd --permanent --direct --add-rule ipv4 mangle PREROUTING 0 -i ap0 -j MARK --set-mark 0x100cf 2>/dev/null || true
-    firewall-cmd --permanent --direct --add-rule ipv4 mangle PREROUTING 0 -s 192.168.12.0/24 -j MARK --set-mark 0x100cf 2>/dev/null || true
-    firewall-cmd --permanent --direct --add-rule ipv4 mangle PREROUTING 0 -s 10.42.0.0/24 -j MARK --set-mark 0x100cf 2>/dev/null || true
+    # Add hotspot subnets to trusted zone for automatic forwarding & masquerade
+    firewall-cmd --permanent --zone=trusted --add-source=192.168.12.0/24 2>/dev/null || true
+    firewall-cmd --permanent --zone=trusted --add-source=10.42.0.0/24 2>/dev/null || true
 
     firewall-cmd --reload 2>/dev/null || true
-    echo "[✓] Firewalld policies and WARP bypass rules configured."
+    echo "[✓] Firewalld policies and trusted forwarding sources configured."
 else
     echo "[!] Firewalld is not active, skipping firewalld configuration."
 fi

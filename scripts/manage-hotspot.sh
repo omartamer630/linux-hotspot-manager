@@ -65,6 +65,40 @@ is_eth_active() {
     get_active_eth_iface >/dev/null 2>&1
 }
 
+get_internet_iface() {
+    # 1. If CloudflareWARP is connected, prioritize it because direct internet on ethernet/ISP may be blocked/filtered
+    if [ -d "/sys/class/net/CloudflareWARP" ] && ip -4 addr show dev "CloudflareWARP" 2>/dev/null | grep -q "inet "; then
+        echo "CloudflareWARP"
+        return 0
+    fi
+
+    # 2. Check default route device
+    local def_dev
+    def_dev=$(ip -4 route show default 2>/dev/null | awk '{print $5}' | head -n1)
+    if [ -n "$def_dev" ] && [ "$def_dev" != "$WIFI_IFACE" ] && [ "$def_dev" != "$VIRT_IFACE" ] && [ "$def_dev" != "docker0" ] && [[ ! "$def_dev" =~ ^br- ]] && [[ ! "$def_dev" =~ ^veth ]]; then
+        echo "$def_dev"
+        return 0
+    fi
+
+    # 3. Check active Ethernet
+    local eth_dev
+    eth_dev=$(get_active_eth_iface 2>/dev/null || true)
+    if [ -n "$eth_dev" ]; then
+        echo "$eth_dev"
+        return 0
+    fi
+
+    # 4. Check Wi-Fi connected
+    local wifi_state
+    wifi_state=$(nmcli -t -f DEVICE,STATE dev 2>/dev/null | grep "^${WIFI_IFACE}:connected" || true)
+    if [ -n "$wifi_state" ]; then
+        echo "$WIFI_IFACE"
+        return 0
+    fi
+
+    echo "none"
+}
+
 detect_uplink() {
     if is_eth_active; then
         echo "ethernet"
@@ -127,8 +161,10 @@ start_hotspot() {
 
     local uplink
     uplink=$(detect_uplink)
+    local inet_iface
+    inet_iface=$(get_internet_iface)
 
-    echo "[*] Starting hotspot '$ssid' with uplink: $uplink..."
+    echo "[*] Starting hotspot '$ssid' with uplink: $uplink (sharing: $inet_iface)..."
 
     # Ensure IP forwarding is enabled
     if [ "$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null)" != "1" ]; then
@@ -138,21 +174,15 @@ start_hotspot() {
     if [ "$uplink" = "wifi" ]; then
         # Wi-Fi Repeater Mode: single card creates ap0 while wlp4s0 stays connected to upstream Wi-Fi
         echo "[*] Launching Wi-Fi Repeater via create_ap..."
-        pkexec /usr/bin/create_ap --daemon --dhcp-dns 1.1.1.1,8.8.8.8 "$WIFI_IFACE" "$WIFI_IFACE" "$ssid" "$pass"
+        pkexec /usr/bin/create_ap --daemon --dhcp-dns 1.1.1.1,8.8.8.8 "$WIFI_IFACE" "$inet_iface" "$ssid" "$pass"
     elif [ "$uplink" = "ethernet" ]; then
-        # Ethernet sharing mode: use native NetworkManager hotspot on wlp4s0
-        local eth_dev
-        eth_dev=$(get_active_eth_iface || echo "enp3s0")
-        echo "[*] Launching native Wi-Fi Hotspot on $WIFI_IFACE sharing Ethernet ($eth_dev)..."
-        nmcli connection down "Hotspot" >/dev/null 2>&1 || true
-        nmcli connection delete "Hotspot" >/dev/null 2>&1 || true
-        nmcli dev wifi hotspot ifname "$WIFI_IFACE" con-name "Hotspot" ssid "$ssid" password "$pass"
+        # Ethernet sharing mode: use create_ap with --no-virt so wlp4s0 operates directly as AP without conflicting virtual iface
+        echo "[*] Launching Ethernet sharing via create_ap (--no-virt)..."
+        pkexec /usr/bin/create_ap --daemon --no-virt --dhcp-dns 1.1.1.1,8.8.8.8 "$WIFI_IFACE" "$inet_iface" "$ssid" "$pass"
     else
-        # Standalone mode: native NetworkManager hotspot without uplink
-        echo "[*] Launching standalone Wi-Fi Hotspot on $WIFI_IFACE..."
-        nmcli connection down "Hotspot" >/dev/null 2>&1 || true
-        nmcli connection delete "Hotspot" >/dev/null 2>&1 || true
-        nmcli dev wifi hotspot ifname "$WIFI_IFACE" con-name "Hotspot" ssid "$ssid" password "$pass"
+        # Standalone mode: no upstream internet
+        echo "[*] Launching standalone Access Point..."
+        pkexec /usr/bin/create_ap --daemon --no-virt --dhcp-dns 1.1.1.1,8.8.8.8 -n "$WIFI_IFACE" "$ssid" "$pass"
     fi
 
     # Wait up to 3 seconds for activation
@@ -171,15 +201,14 @@ start_hotspot() {
 stop_hotspot() {
     echo "[*] Stopping any active hotspots..."
     pkexec /usr/bin/create_ap --stop "$WIFI_IFACE" >/dev/null 2>&1 || true
+    if iw dev "$VIRT_IFACE" info >/dev/null 2>&1; then
+        pkexec /usr/bin/create_ap --stop "$VIRT_IFACE" >/dev/null 2>&1 || true
+        pkexec iw dev "$VIRT_IFACE" del >/dev/null 2>&1 || true
+    fi
     nmcli connection down "Hotspot" >/dev/null 2>&1 || true
     nmcli connection delete "Hotspot" >/dev/null 2>&1 || true
     nmcli connection down "$CON_NAME" >/dev/null 2>&1 || true
     nmcli connection delete "$CON_NAME" >/dev/null 2>&1 || true
-
-    # Clean up virtual interface ap0 if lingering
-    if iw dev "$VIRT_IFACE" info >/dev/null 2>&1; then
-        pkexec iw dev "$VIRT_IFACE" del >/dev/null 2>&1 || true
-    fi
 
     sleep 1
     echo "[✓] Hotspot stopped."
@@ -265,7 +294,7 @@ show_status() {
         active="true"
         iface="$WIFI_IFACE"
         gateway=$(ip -4 addr show dev "$WIFI_IFACE" 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1 | head -n1)
-        [ -z "$gateway" ] && gateway="10.42.0.1"
+        [ -z "$gateway" ] && gateway="192.168.12.1"
     elif nmcli -t -f NAME,TYPE,STATE connection show --active 2>/dev/null | grep -q "^Hotspot:802-11-wireless:activated"; then
         active="true"
         iface="$WIFI_IFACE"
@@ -273,7 +302,7 @@ show_status() {
         [ -z "$gateway" ] && gateway="10.42.0.1"
     elif pgrep -f "create_ap.*${WIFI_IFACE}" >/dev/null 2>&1; then
         active="true"
-        iface="$VIRT_IFACE"
+        iface="$WIFI_IFACE"
         gateway="192.168.12.1"
     fi
 
