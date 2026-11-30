@@ -1,124 +1,150 @@
 # Noctalia Wi-Fi Hotspot Manager
 
-A modern, high-performance Wi-Fi Hotspot integration for **Noctalia Shell** on Linux (Wayland / Hyprland / Fedora).
+A robust Wi-Fi Hotspot integration for **Noctalia Shell** on Linux (Wayland / Hyprland / Fedora).
 
-Supports **Single-Card Wi-Fi Repeating** (sharing your active Wi-Fi connection over a virtual Access Point on the same adapter), **Ethernet Sharing**, **Cloudflare WARP/VPN coexistence**, and full GUI control via **Noctalia Bar**, **Control Center**, and an interactive **Popup Panel**.
-
----
-
-## ✨ Features
-
-- 🔄 **Single-Card Wi-Fi Repeater Mode**: Connects to your home/work Wi-Fi on `wlp4s0` while simultaneously broadcasting a separate Hotspot (`ap0`) on the same physical chip.
-- 🌐 **Ethernet Internet Sharing**: Automatically detects Ethernet uplink (`enp3s0`) and shares wired internet to wireless clients.
-- 🛡️ **Cloudflare WARP & VPN Bypass**: Custom firewall mangle rules prevent WARP or local VPNs from blackholing forwarded client traffic.
-- ⚡ **Direct Public DNS**: Distributes `1.1.1.1` and `8.8.8.8` via DHCP so Android and iOS devices instantly pass captive portal and connectivity checks without stalling.
-- 🎛️ **Full GUI Controls in Noctalia**:
-  - **Top Bar Widget**: Shows hotspot status, client count badge, and left-click panel / right-click toggle.
-  - **Control Center Shortcut**: Quick toggle button alongside Wi-Fi and Bluetooth.
-  - **Interactive Panel**: Displays gateway, connected clients (IP, MAC, Signal dBm), and inline controls.
-- ✏️ **Inline Credential Editor**: Change Hotspot Name (SSID) and WPA2 Password directly inside the GUI panel.
-- 📶 **One-Click Wi-Fi Radio Switch**: Toggle the physical Wi-Fi radio ON/OFF from within the panel.
+It supports **Single-Card Wi-Fi Repeating** (sharing an active Wi-Fi connection through a virtual Access Point on the same wireless adapter), **Ethernet Uplink Sharing**, **Cloudflare WARP and VPN Coexistence**, and comprehensive GUI controls integrated directly into **Noctalia Bar**, the **Control Center**, and a dedicated **Popup Panel**.
 
 ---
 
-## 📁 Repository Structure
+## Features
+
+- **Single-Card Wi-Fi Repeating**: Connects to an upstream Wi-Fi network on the primary wireless interface while simultaneously broadcasting an independent virtual Access Point (`ap0`) on the same physical chip.
+- **Ethernet Sharing**: Automatically detects active wired Ethernet uplinks and shares the connection with wireless clients.
+- **Cloudflare WARP and VPN Coexistence**: Custom routing policies and firewall configurations prevent WARP or local VPN interfaces from intercepting or blackholing forwarded client traffic.
+- **Direct Public DNS Provisioning**: Distributes public DNS servers (`1.1.1.1` and `8.8.8.8`) via DHCP, ensuring client devices (Android, iOS) pass captive-portal and connectivity checks without latency.
+- **Noctalia Desktop Integration**:
+  - **Top Bar Widget**: Displays live hotspot status and connected client count badge, with left-click to open panel and right-click to toggle state.
+  - **Control Center Shortcut**: Quick toggle tile alongside standard network shortcuts.
+  - **Interactive Management Panel**: Displays gateway status, active client details (IP address, MAC address, and signal strength in dBm), and controls.
+- **Inline Credential Configuration**: Update SSID and WPA2 passphrase directly inside the management panel without restarting the shell.
+- **Hardware Radio Control**: Toggle the physical Wi-Fi radio on or off directly from the panel.
+
+---
+
+## Repository Structure
 
 ```
 noctalia-hotspot/
-├── install.sh              # One-shot installation and setup script
+├── install.sh              # Installation and configuration script
 ├── README.md               # Main project documentation
 ├── scripts/
-│   └── manage-hotspot.sh   # Low-level network manager & CLI tool
+│   └── manage-hotspot.sh   # Low-level network management backend and CLI
 ├── plugin/
 │   ├── plugin.toml         # Noctalia plugin manifest
-│   ├── panel.luau          # GUI panel with inline settings & client list
-│   ├── service.luau        # Background monitoring service & IPC handler
+│   ├── panel.luau          # GUI panel with inline configuration and client table
+│   ├── service.luau        # Background monitoring service and IPC handler
 │   ├── shortcut.luau       # Control Center shortcut definition
-│   ├── widget.luau         # Top bar status icon & action handler
-│   ├── thumbnail.webp      # Plugin icon thumbnail
+│   ├── widget.luau         # Top bar status widget definition
+│   ├── thumbnail.webp      # Plugin visual asset
 │   └── translations/
 │       └── en.json         # English localization dictionary
 └── docs/
-    ├── architecture.md     # Technical network architecture & packet flow
-    └── troubleshooting.md  # Diagnostics and common issues resolution
+    ├── architecture.md     # Technical network architecture and packet routing design
+    └── troubleshooting.md  # Diagnostic workflows and common issue resolutions
 ```
 
 ---
 
-## 🚀 Quick Start / Installation
+## Prerequisites
 
-Run the automated installer:
+Before installation, verify that the following system packages and utilities are available:
+
+- `linux-wifi-hotspot` (`create_ap`)
+- `hostapd`
+- `dnsmasq`
+- `iw`
+- `NetworkManager` (`nmcli`)
+- `firewalld` (optional, for automated inter-zone forwarding configuration)
+
+On Fedora systems, `create_ap` is available via COPR:
+```bash
+sudo dnf copr enable -y zinix01/linux-wifi-hotspot
+sudo dnf install -y linux-wifi-hotspot hostapd dnsmasq iw NetworkManager
+```
+
+---
+
+## Installation
+
+Clone the repository and run the automated installation script:
 
 ```bash
-cd /home/omartamer/work/noctalia-hotspot
+git clone git@github.com:omartamer630/noctalia-hotspot.git
+cd noctalia-hotspot
 chmod +x install.sh
 ./install.sh
 ```
 
-The installer will:
-1. Verify system packages (`linux-wifi-hotspot`, `hostapd`, `dnsmasq`, `iw`, `nmcli`).
-2. Configure firewalld inter-zone forwarding policies (`hotspot-forward`).
-3. Set up direct PREROUTING mangle rules for Cloudflare WARP compatibility.
-4. Materialize the plugin files into Noctalia's plugin state.
-5. Reload Noctalia to make the widget and shortcut active.
+The installer performs the following operations:
+1. Verifies and installs missing system dependencies.
+2. Configures `firewalld` inter-zone forwarding policies (`hotspot-forward`) and trusted interfaces.
+3. Configures packet routing and firewall policies for Cloudflare WARP compatibility.
+4. Installs the `manage-hotspot.sh` management script to `~/.local/bin/`.
+5. Materializes the plugin files into Noctalia's runtime state and reloads the shell configuration.
 
 ---
 
-## 🖥️ Usage
+## Usage
 
-### 1. From the Noctalia Desktop GUI
+### 1. Noctalia Desktop GUI
 - **Top Bar Widget**:
-  - **Left-Click**: Opens the Hotspot Panel.
-  - **Right-Click**: Quickly turns the Hotspot **ON / OFF**.
+  - **Left-Click**: Opens the Hotspot Management Panel.
+  - **Right-Click**: Toggles the hotspot on or off immediately.
 - **Control Center**:
-  - Click the **Wi-Fi Hotspot** tile in your shortcuts grid to toggle on/off.
-- **Inside the Hotspot Panel**:
-  - Click **Start Hotspot** / **Stop Hotspot**.
-  - Click **Turn Off Wi-Fi** / **Turn On Wi-Fi** to manage the physical wireless radio.
-  - Click **⚙ (Settings)** in the top header to reveal the **Inline Credential Editor**.
-  - Inspect **Connected Devices** in real-time with their IP address, MAC address, and Wi-Fi signal strength.
+  - Click the **Wi-Fi Hotspot** tile in the shortcut grid to toggle connection status.
+- **Management Panel**:
+  - **Start / Stop Hotspot**: Controls the active hotspot session.
+  - **Wi-Fi Radio**: Toggles the physical Wi-Fi radio on or off.
+  - **Settings**: Reveals the inline credential editor to update network SSID and password.
+  - **Connected Devices**: Displays connected clients in real time with IP, MAC, and signal strength.
 
-### 2. From the Command Line (`manage-hotspot.sh`)
+### 2. Command Line Interface (`manage-hotspot.sh`)
+
+The management script is located in `~/.local/bin/manage-hotspot.sh`:
+
 ```bash
-# Start the hotspot (auto-detects uplink)
-~/manage-hotspot.sh start
+# Start the hotspot (automatically detects upstream Wi-Fi or Ethernet)
+manage-hotspot.sh start
 
 # Start with custom credentials
-~/manage-hotspot.sh start "MyNetwork" "SecretPass123"
+manage-hotspot.sh start "NetworkSSID" "Passphrase123"
 
-# Stop the hotspot
-~/manage-hotspot.sh stop
+# Stop the active hotspot
+manage-hotspot.sh stop
 
 # Toggle hotspot state
-~/manage-hotspot.sh toggle
+manage-hotspot.sh toggle
 
-# Change credentials permanently
-~/manage-hotspot.sh set-credentials "NewName" "NewPassword123"
+# Persist new credentials
+manage-hotspot.sh set-credentials "NetworkSSID" "Passphrase123"
 
-# Toggle physical Wi-Fi radio
-~/manage-hotspot.sh toggle-wifi
+# Toggle the physical Wi-Fi radio
+manage-hotspot.sh toggle-wifi
 
-# View current hotspot & uplink status
-~/manage-hotspot.sh status
+# View current hotspot status, interface, and connected clients
+manage-hotspot.sh status
 ```
 
-### 3. Via Noctalia IPC
+### 3. Noctalia IPC Interface
+
+Control the plugin directly through the Noctalia command-line IPC:
+
 ```bash
-# Toggle hotspot
+# Toggle hotspot state
 noctalia msg plugin cleboost/hotspot:hotspot all toggle
 
-# Toggle popup panel
+# Toggle the management panel
 noctalia msg panel-toggle cleboost/hotspot:panel
 
-# Open native settings
+# Open plugin settings dialog
 noctalia msg settings-open-plugin cleboost/hotspot
 ```
 
 ---
 
-## ⚙️ Configuration Reference
+## Configuration Reference
 
-Hotspot credentials and settings are persisted in Noctalia's `settings.toml`:
+Persistent configuration values are stored in Noctalia's `settings.toml`:
 
 ```toml
 [plugin_settings."cleboost/hotspot"]
@@ -129,9 +155,17 @@ password = "FedoraHotspot123"
 refresh_interval = 5
 ```
 
+| Parameter | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `autostart` | boolean | `false` | Automatically initialize the hotspot on shell startup. |
+| `interface` | string | `"wlp4s0"` | Wireless interface name used for repeating and broadcasting. |
+| `ssid` | string | `"FedoraHotspot"` | Broadcast network name. |
+| `password` | string | `"FedoraHotspot123"` | WPA2 pre-shared key (minimum 8 characters). |
+| `refresh_interval` | integer | `5` | Client polling frequency in seconds. |
+
 ---
 
-## 📖 Further Reading
+## Additional Documentation
 
-- [docs/architecture.md](docs/architecture.md): Detailed packet routing, iptables, virtual interface creation, and WARP bypass details.
-- [docs/troubleshooting.md](docs/troubleshooting.md): Step-by-step diagnostic commands and solutions for connection/firewall issues.
+- [Architecture & Network Design](docs/architecture.md): Packet routing, virtual interface lifecycle, and firewall details.
+- [Troubleshooting & Diagnostics](docs/troubleshooting.md): Step-by-step diagnostic procedures and issue resolutions.
