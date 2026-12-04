@@ -7,7 +7,7 @@
 set -eo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TARGET_PLUGIN_DIR="$HOME/.local/state/noctalia/plugins/materialized/community/hotspot"
+TARGET_PLUGIN_DIR="$HOME/.local/state/noctalia/plugins/materialized/local-hotspot/hotspot"
 BIN_DIR="$HOME/.local/bin"
 
 echo "=== Linux Wi-Fi Hotspot Manager Installation ==="
@@ -16,7 +16,7 @@ echo "=== Linux Wi-Fi Hotspot Manager Installation ==="
 echo "[1/5] Checking dependencies..."
 
 MISSING_DEPS=()
-for cmd in iw nmcli dnsmasq hostapd create_ap; do
+for cmd in iw nmcli dnsmasq hostapd create_ap qrencode; do
     if ! command -v "$cmd" &>/dev/null; then
         MISSING_DEPS+=("$cmd")
     fi
@@ -29,7 +29,7 @@ if [ ${#MISSING_DEPS[@]} -gt 0 ]; then
     if command -v dnf &>/dev/null; then
         echo "[*] Detected Fedora / RHEL (dnf)..."
         sudo dnf copr enable -y zinix01/linux-wifi-hotspot 2>/dev/null || true
-        sudo dnf install -y linux-wifi-hotspot hostapd dnsmasq iw NetworkManager
+        sudo dnf install -y linux-wifi-hotspot hostapd dnsmasq iw NetworkManager qrencode
     elif command -v apt-get &>/dev/null; then
         echo "[*] Detected Debian / Ubuntu (apt)..."
         if command -v add-apt-repository &>/dev/null; then
@@ -70,32 +70,63 @@ if command -v firewall-cmd &>/dev/null && systemctl is-active --quiet firewalld 
     fi
     [ -z "$WIFI_DEV" ] && WIFI_DEV="wlan0"
 
-    echo "[*] Configuring firewalld for hotspot interface: $WIFI_DEV and ap0..."
-    firewall-cmd --permanent --new-policy=hotspot-forward 2>/dev/null || true
-    firewall-cmd --permanent --policy=hotspot-forward --add-ingress-zone=trusted 2>/dev/null || true
-    firewall-cmd --permanent --policy=hotspot-forward --add-egress-zone=ANY 2>/dev/null || true
-    firewall-cmd --permanent --policy=hotspot-forward --set-target=ACCEPT 2>/dev/null || true
-    firewall-cmd --permanent --policy=hotspot-forward --add-masquerade 2>/dev/null || true
+    echo "[*] Configuring firewalld for hotspot interface ap0 and hotspot subnets..."
+    sudo firewall-cmd --permanent --new-policy=hotspot-forward 2>/dev/null || true
+    sudo firewall-cmd --permanent --policy=hotspot-forward --add-ingress-zone=trusted 2>/dev/null || true
+    sudo firewall-cmd --permanent --policy=hotspot-forward --add-egress-zone=ANY 2>/dev/null || true
+    sudo firewall-cmd --permanent --policy=hotspot-forward --set-target=ACCEPT 2>/dev/null || true
+    sudo firewall-cmd --permanent --policy=hotspot-forward --add-masquerade 2>/dev/null || true
 
-    # Add hotspot interfaces and subnets to trusted zone
-    firewall-cmd --permanent --zone=trusted --add-interface=ap0 2>/dev/null || true
-    firewall-cmd --permanent --zone=trusted --add-interface="$WIFI_DEV" 2>/dev/null || true
-    firewall-cmd --permanent --zone=trusted --add-source=192.168.12.0/24 2>/dev/null || true
-    firewall-cmd --permanent --zone=trusted --add-source=10.42.0.0/24 2>/dev/null || true
+    # Add hotspot interface and subnets to trusted zone
+    sudo firewall-cmd --permanent --zone=trusted --add-interface=ap0 2>/dev/null || true
+    sudo firewall-cmd --permanent --zone=trusted --add-source=192.168.12.0/24 2>/dev/null || true
+    sudo firewall-cmd --permanent --zone=trusted --add-source=10.42.0.0/24 2>/dev/null || true
 
-    firewall-cmd --reload 2>/dev/null || true
+    sudo firewall-cmd --reload 2>/dev/null || true
     echo "[✓] Firewalld policies configured."
 else
     echo "[*] Firewalld is not active or not installed. Standard kernel forwarding and iptables masquerade will be used by create_ap."
 fi
 
-# 3. Install CLI management script
-echo "[3/5] Installing manage-hotspot.sh script..."
+# 3. Install CLI management script & systemd reboot persistence
+echo "[3/5] Installing manage-hotspot.sh script and boot persistence..."
 mkdir -p "$BIN_DIR"
 chmod +x "$REPO_DIR/scripts/manage-hotspot.sh"
 cp -f "$REPO_DIR/scripts/manage-hotspot.sh" "$HOME/manage-hotspot.sh"
 ln -sf "$REPO_DIR/scripts/manage-hotspot.sh" "$BIN_DIR/manage-hotspot.sh"
-echo "[✓] Installed to $BIN_DIR/manage-hotspot.sh and $HOME/manage-hotspot.sh"
+sudo install -m 0755 "$REPO_DIR/scripts/manage-hotspot.sh" /usr/local/bin/manage-hotspot.sh
+sudo restorecon /usr/local/bin/manage-hotspot.sh 2>/dev/null || true
+
+# Persist IPv4 forwarding across reboots
+sudo tee /etc/sysctl.d/99-hotspot-forward.conf >/dev/null <<'EOF'
+net.ipv4.ip_forward = 1
+EOF
+
+# Create and enable systemd service for reboot persistence
+if command -v systemctl &>/dev/null; then
+    sudo tee /etc/systemd/system/linux-hotspot.service >/dev/null <<EOF
+[Unit]
+Description=Linux Wi-Fi Hotspot Manager (Wi-Fi/Ethernet + Cloudflare WARP)
+After=network-online.target NetworkManager-wait-online.service firewalld.service warp-svc.service
+Wants=network-online.target NetworkManager-wait-online.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=HOME=$HOME
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStartPre=/bin/sleep 3
+ExecStart=/usr/local/bin/manage-hotspot.sh start
+ExecStop=/usr/local/bin/manage-hotspot.sh stop
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    sudo systemctl daemon-reload
+    sudo systemctl enable NetworkManager-wait-online.service 2>/dev/null || true
+    sudo systemctl enable linux-hotspot.service 2>/dev/null || true
+fi
+echo "[✓] Installed to $BIN_DIR/manage-hotspot.sh, $HOME/manage-hotspot.sh, /usr/local/bin/manage-hotspot.sh, and enabled linux-hotspot.service"
 
 # 4. Deploy Noctalia Plugin (if Noctalia is present)
 if command -v noctalia &>/dev/null || [ -d "$HOME/.local/state/noctalia" ]; then
@@ -112,7 +143,9 @@ if command -v noctalia &>/dev/null || [ -d "$HOME/.local/state/noctalia" ]; then
 
     if command -v noctalia &>/dev/null; then
         echo "[5/5] Reloading Noctalia configuration..."
-        noctalia msg plugins enable cleboost/hotspot 2>/dev/null || true
+        noctalia msg plugins source add local-hotspot path "$REPO_DIR" 2>/dev/null || true
+        noctalia msg plugins update local-hotspot 2>/dev/null || true
+        noctalia msg plugins enable local/hotspot 2>/dev/null || true
         noctalia msg config-reload 2>/dev/null || true
         echo "[✓] Noctalia reloaded."
     else

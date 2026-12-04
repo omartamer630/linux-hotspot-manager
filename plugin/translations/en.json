@@ -64,9 +64,17 @@
       "description": "How often the service refreshes hotspot status and the connected device list, in seconds.",
       "label": "Refresh interval"
     },
+    "share_warp": {
+      "description": "Route hotspot traffic through Cloudflare WARP when connected.",
+      "label": "Share Cloudflare WARP"
+    },
     "ssid": {
       "description": "Network name broadcast by the hotspot.",
       "label": "Hotspot name"
+    },
+    "uplink_mode": {
+      "description": "Uplink source to share: auto, wifi, or ethernet.",
+      "label": "Uplink mode"
     }
   },
   "shortcut": {

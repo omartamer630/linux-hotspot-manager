@@ -16,10 +16,14 @@ local status = {
   error = "",
   revision = 0,
   ssid = "",
+  password = "",
   interface = "",
   connection = "",
   gateway = "",
   uplink = "wifi",
+  uplinkMode = "auto",
+  shareWarp = true,
+  warpActive = false,
   wifiState = "enabled",
   clients = {},
   clientCount = 0,
@@ -203,12 +207,20 @@ local function parseStatusOutput(stdout)
       res.iface = v
     elseif k == "HOTSPOT_SSID" and v ~= "" then
       res.ssid = v
+    elseif k == "HOTSPOT_PASSWORD" then
+      res.password = v
     elseif k == "HOTSPOT_GATEWAY" then
       res.gateway = v
     elseif k == "HOTSPOT_UPLINK" then
       res.uplink = v
     elseif k == "WIFI_STATE" then
       res.wifiState = v
+    elseif k == "UPLINK_MODE" and v ~= "" then
+      res.uplinkMode = v
+    elseif k == "SHARE_WARP" then
+      res.shareWarp = (v ~= "false")
+    elseif k == "WARP_ACTIVE" then
+      res.warpActive = (v == "true")
     end
   end
   return res
@@ -227,8 +239,12 @@ local function findActiveHotspot(callback)
         active = true,
         interface = parsed.iface,
         ssid = parsed.ssid,
+        password = parsed.password,
         gateway = parsed.gateway,
         uplink = parsed.uplink,
+        uplinkMode = parsed.uplinkMode,
+        shareWarp = parsed.shareWarp,
+        warpActive = parsed.warpActive,
         wifiState = parsed.wifiState,
       })
     else
@@ -274,10 +290,14 @@ refresh = function(callback)
 
     if info == nil then
       status.active = false
-      status.ssid = parsedState and parsedState.ssid or noctalia.getConfig("ssid") or "FedoraHotspot"
+      status.ssid = parsedState and parsedState.ssid or noctalia.getConfig("ssid") or "LinuxHotspot"
+      status.password = (parsedState and parsedState.password ~= nil and parsedState.password ~= "" and parsedState.password) or (noctalia.getConfig("password") or "HotspotPassword123")
       status.interface = parsedState and parsedState.iface or (noctalia.getConfig("interface") or "wlan0")
       status.gateway = ""
       status.uplink = parsedState and parsedState.uplink or "wifi"
+      status.uplinkMode = parsedState and parsedState.uplinkMode or "auto"
+      status.shareWarp = parsedState == nil or parsedState.shareWarp ~= false
+      status.warpActive = parsedState and parsedState.warpActive or false
       status.wifiState = parsedState and parsedState.wifiState or "enabled"
       status.clients = {}
       publish()
@@ -287,9 +307,13 @@ refresh = function(callback)
 
     status.active = true
     status.ssid = info.ssid
+    status.password = (info.password ~= nil and info.password ~= "" and info.password) or (noctalia.getConfig("password") or "HotspotPassword123")
     status.interface = info.interface
     status.gateway = info.gateway
     status.uplink = info.uplink
+    status.uplinkMode = info.uplinkMode or "auto"
+    status.shareWarp = info.shareWarp ~= false
+    status.warpActive = info.warpActive == true
     status.wifiState = info.wifiState
 
     fetchClients(info.interface, function(clients)
@@ -408,6 +432,17 @@ local function handleCommand(commandObj)
     runCommand(getHotspotScript() .. " toggle-wifi", function(res)
       refresh()
     end)
+  elseif action == "set_option" and type(commandObj) == "table" then
+    local key = tostring(commandObj.key or "")
+    local val = tostring(commandObj.value or "")
+    if key ~= "" and val ~= "" then
+      runCommand(getHotspotScript() .. " set-option " .. shellQuote(key) .. " " .. shellQuote(val), function(res)
+        if res.exitCode ~= 0 then
+          showNotification(noctalia.tr("title"), res.stderr ~= "" and res.stderr or "Failed to update option", "alert-circle", "critical")
+        end
+        refresh()
+      end)
+    end
   end
 end
 

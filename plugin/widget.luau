@@ -1,6 +1,6 @@
 --!nonstrict
 
-local PANEL_ID = "cleboost/hotspot:panel"
+local PANEL_ID = "local/hotspot:panel"
 local COMMAND_KEY = "hotspot_command"
 
 local status = noctalia.state.get("hotspot_status") or {
